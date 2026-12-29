@@ -3,6 +3,8 @@
 A small Windows app for checking and toggling the built-in touchscreen through
 Windows device management APIs.
 
+![Touchscreen Toggle](docs/screenshot.png)
+
 ## Build
 
 Requires Go 1.27.3 or newer. The MyGo CLI is pinned in `go.mod`.
