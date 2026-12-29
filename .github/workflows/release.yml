@@ -1,6 +1,9 @@
 name: Release Windows EXE
 
 on:
+  push:
+    tags:
+      - "**"
   workflow_dispatch:
     inputs:
       version:
@@ -31,8 +34,21 @@ jobs:
       - name: Validate release version
         id: version
         env:
+          EVENT_NAME: ${{ github.event_name }}
+          REF_NAME: ${{ github.ref_name }}
           VERSION_INPUT: ${{ inputs.version }}
         run: |
+          if [[ "$EVENT_NAME" == "push" ]]; then
+            tag="$REF_NAME"
+            version="${tag#v}"
+            if [[ -z "$version" ]]; then
+              version="$tag"
+            fi
+            echo "version=$version" >> "$GITHUB_OUTPUT"
+            echo "tag=$tag" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
           if [[ "$VERSION_INPUT" == "auto" ]]; then
             version="$(git describe \
               --tags \
@@ -88,11 +104,17 @@ jobs:
       - name: Create GitHub release
         env:
           GH_TOKEN: ${{ github.token }}
+          EVENT_NAME: ${{ github.event_name }}
           RELEASE_TAG: ${{ steps.version.outputs.tag }}
           ASSET: ${{ steps.assets.outputs.asset }}
         run: |
-          gh release create "$RELEASE_TAG" "$ASSET" "$ASSET.sha256" \
-            --repo "$GITHUB_REPOSITORY" \
-            --target "$GITHUB_SHA" \
-            --title "Touchscreen Toggle $RELEASE_TAG" \
+          args=(
+            release create "$RELEASE_TAG" "$ASSET" "$ASSET.sha256"
+            --repo "$GITHUB_REPOSITORY"
+            --title "Touchscreen Toggle $RELEASE_TAG"
             --generate-notes
+          )
+          if [[ "$EVENT_NAME" != "push" ]]; then
+            args+=(--target "$GITHUB_SHA")
+          fi
+          gh "${args[@]}"

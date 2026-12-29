@@ -18,8 +18,27 @@ The standalone executable is written to
 
 ## Publish a release
 
-After the workflow file is merged into the default branch, open
-**Actions → Release Windows EXE → Run workflow**, select any branch to
+Releases can be published automatically from a tag push or manually from
+GitHub Actions.
+
+### From a tag
+
+Push any tag to trigger **Release Windows EXE**:
+
+```sh
+git tag v0.1.0
+git push origin v0.1.0
+```
+
+The pushed tag is used as the release tag. The build version is the tag with
+a leading `v` removed, so `v0.1.0` builds version `0.1.0`; tags without a
+leading `v` are used as the version as-is. Tag names are not validated, so
+any tag triggers a release; use a new tag for each release. If a release for
+the tag already exists, publishing fails instead of overwriting it.
+
+### Manually
+
+Open **Actions → Release Windows EXE → Run workflow**, select any branch to
 release, and leave the version as `auto` or enter a SemVer override such as
 `0.1.0`. Auto uses the nearest reachable stable `vX.Y.Z` tag:
 
@@ -29,19 +48,24 @@ release, and leave the version as `auto` or enter a SemVer override such as
 
 Auto-generated `-<count>-g<hash>` tags are excluded from future version
 bases, so the suffix does not grow recursively. The workflow creates the
-release tag at the selected branch's commit and publishes the versioned
-Windows x64 executable plus its SHA-256 checksum. All runs create regular
-GitHub Releases, including auto versions with a `-count-ghash` suffix. The
-release version overrides `mygo.json` at build time.
+release tag at the selected branch's commit.
 
-The workflow is manual-only. GitHub permits users with write access to this
-repository to run it; manage that access through the repository's collaborator
+### Release output
+
+Every release publishes the versioned Windows x64 executable plus its SHA-256
+checksum. All runs create regular GitHub Releases, including auto versions
+with a `-count-ghash` suffix. The release version overrides `mygo.json` at
+build time.
+
+GitHub permits users with write access to this repository to run the workflow
+and push tags; manage that access through the repository's collaborator
 settings.
 
-There are currently no release tags. Use the override `v0.1.0` for the first
-stable release to establish the version base; subsequent releases can use
-`auto`. For a later intentional stable version, override with a new
-`MAJOR.MINOR.PATCH`, such as `0.2.0`.
+There are currently no stable `vX.Y.Z` tags; the existing `1ac65be0` release
+is an auto version with the historical 8-character commit hash. For the first
+stable release, push a tag such as `v0.1.0` or use the manual override
+`v0.1.0`. For subsequent manual releases, `auto` derives from the nearest
+stable tag, or override with a new `MAJOR.MINOR.PATCH` such as `0.2.0`.
 
 ## Device behavior
 
