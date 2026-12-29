@@ -1,0 +1,8 @@
+{
+  "name": "Touchscreen Toggle",
+  "identifier": "com.github.orgmi.touchscreentoggle",
+  "version": "0.1.0",
+  "out": "build",
+  "ios": { "minimumSystemVersion": "17.0" },
+  "android": { "minSdk": 26 }
+}
