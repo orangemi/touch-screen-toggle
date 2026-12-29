@@ -1,0 +1,98 @@
+name: Release Windows EXE
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Use auto, or enter a version such as 0.1.0 or v0.1.0"
+        required: true
+        default: auto
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    name: Build and publish
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - name: Set up Go
+        uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Validate release version
+        id: version
+        env:
+          VERSION_INPUT: ${{ inputs.version }}
+        run: |
+          if [[ "$VERSION_INPUT" == "auto" ]]; then
+            version="$(git describe \
+              --tags \
+              --match 'v[0-9]*.[0-9]*.[0-9]*' \
+              --exclude '*-*-g*' \
+              --abbrev=8 \
+              --always)"
+            tag="$version"
+          else
+            version="${VERSION_INPUT#v}"
+            if [[ ! "$version" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?(\+[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?$ ]]; then
+              echo "::error::Version must be SemVer, for example 0.1.0 or 1.2.3-beta.1."
+              exit 1
+            fi
+            tag="v$version"
+          fi
+
+          set +e
+          remote_tag="$(git ls-remote --exit-code --tags origin "refs/tags/$tag" "refs/tags/$tag^{}")"
+          lookup_status=$?
+          set -e
+          if [[ $lookup_status -eq 0 ]]; then
+            echo "::error::Tag $tag already exists."
+            exit 1
+          fi
+          if [[ $lookup_status -ne 2 ]]; then
+            echo "::error::Could not check whether tag $tag already exists."
+            exit "$lookup_status"
+          fi
+
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+
+      - name: Run tests
+        run: go test ./...
+
+      - name: Build Windows x64 executable
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: go tool mygo build -platform windows/amd64 -skip-installer -version "$VERSION"
+
+      - name: Prepare release assets
+        env:
+          RELEASE_TAG: ${{ steps.version.outputs.tag }}
+        run: |
+          mkdir -p release
+          asset="release/Touchscreen-Toggle-${RELEASE_TAG}-windows-x64.exe"
+          cp "build/windows-amd64/Touchscreen Toggle.exe" "$asset"
+          sha256sum "$asset" > "$asset.sha256"
+          echo "asset=$asset" >> "$GITHUB_OUTPUT"
+        id: assets
+
+      - name: Create GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ steps.version.outputs.tag }}
+          ASSET: ${{ steps.assets.outputs.asset }}
+        run: |
+          gh release create "$RELEASE_TAG" "$ASSET" "$ASSET.sha256" \
+            --repo "$GITHUB_REPOSITORY" \
+            --target "$GITHUB_SHA" \
+            --title "Touchscreen Toggle $RELEASE_TAG" \
+            --generate-notes
