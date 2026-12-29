@@ -65,7 +65,11 @@ func RequestSetEnabled(enabled bool) error {
 	if enabled {
 		action = "enable"
 	}
-	parameters, err := windows.UTF16PtrFromString("--touchscreen-action=" + action)
+	parametersText := "--touchscreen-action=" + action
+	if instanceID := device.InstanceIDOverride(); instanceID != "" {
+		parametersText += " " + syscall.EscapeArg("--touchscreen-instance-id="+instanceID)
+	}
+	parameters, err := windows.UTF16PtrFromString(parametersText)
 	if err != nil {
 		return err
 	}
@@ -104,23 +108,17 @@ func RequestSetEnabled(enabled bool) error {
 }
 
 func HandleChild(args []string) bool {
-	if len(args) != 1 {
+	request, ok := parseChildArgs(args)
+	if !ok {
 		return false
 	}
-	switch args[0] {
-	case "--touchscreen-action=enable":
-		if err := device.SetEnabled(true); err != nil {
-			os.Exit(int(childExitCode(err)))
-		}
-		os.Exit(0)
-	case "--touchscreen-action=disable":
-		if err := device.SetEnabled(false); err != nil {
-			os.Exit(int(childExitCode(err)))
-		}
-		os.Exit(0)
-	default:
-		return false
+	if request.instanceID != "" {
+		_ = os.Setenv(device.InstanceIDEnvVar, request.instanceID)
 	}
+	if err := device.SetEnabled(request.enable); err != nil {
+		os.Exit(int(childExitCode(err)))
+	}
+	os.Exit(0)
 	return true
 }
 

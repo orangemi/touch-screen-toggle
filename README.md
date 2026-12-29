@@ -45,8 +45,23 @@ stable release to establish the version base; subsequent releases can use
 
 ## Device behavior
 
-The app only matches an HID-class device whose name exactly matches
-`符合 HID 标准的触摸屏`. It does not match touchpads by partial name. If a
-toggle requires administrator permission, Windows prompts for UAC for that
-operation. The app reads status when it opens and refreshes it after an
+The app identifies the touchscreen independently of the Windows display
+language. It matches an `HIDClass` device whose hardware IDs contain the HID
+top-level collection usage `HID_DEVICE_UP:000D_U:0004` (Usage Page `0x000D`
+Digitizers, Usage `0x0004` Touch Screen), including vendor-prefixed IDs such
+as `HID\VID_2808&UP:000D_U:0004`. Touchpads are not matched: precision
+touchpads use `HID_DEVICE_UP:000D_U:0005`, mice use `HID_DEVICE_SYSTEM_MOUSE`,
+and names containing `touchpad`, `touch pad`, `触摸板`, or `触控板` are
+excluded defensively.
+
+If automatic matching fails or finds multiple touchscreens, set the
+`TOUCHSCREEN_TOGGLE_INSTANCE_ID` environment variable to an exact device
+instance ID (for example
+`HID\VEN_8086&DEV_E448&SUBSYS_24241D72&REV_01&COL01\4&199C1487&0&0000`) to
+select the device explicitly. The elevated helper receives the same override.
+When no device matches, the app shows "找不到设备"; when multiple candidates
+exist, the error lists their instance IDs.
+
+If a toggle requires administrator permission, Windows prompts for UAC for
+that operation. The app reads status when it opens and refreshes it after an
 operation.

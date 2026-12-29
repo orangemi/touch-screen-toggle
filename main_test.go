@@ -2,6 +2,7 @@ package main
 
 import (
 	"errors"
+	"fmt"
 	"testing"
 
 	"github.com/egoist/mygo/ui"
@@ -28,6 +29,20 @@ func TestViewShowsDeviceStatusAndActions(t *testing.T) {
 	}
 	if untracked := tester.Untracked(); len(untracked) > 0 {
 		t.Fatalf("view has untracked signal reads: %v", untracked)
+	}
+}
+
+func TestMissingDeviceDetailSurvivesWrappedError(t *testing.T) {
+	err := fmt.Errorf("%w：未找到指定的设备实例 HID\\TEST", device.ErrDeviceNotFound)
+	state := stateAfterRead(viewState{}, device.Device{}, err)
+	if state.status != "找不到设备" {
+		t.Fatalf("status = %q, want 找不到设备", state.status)
+	}
+	if state.detail != err.Error() {
+		t.Fatalf("detail = %q, want %q", state.detail, err.Error())
+	}
+	if !state.missing {
+		t.Fatal("expected missing to be true")
 	}
 }
 
