@@ -20,7 +20,7 @@ const (
 var procCMGetDevNodeStatus = windows.NewLazySystemDLL("cfgmgr32.dll").NewProc("CM_Get_DevNode_Status")
 
 func Read() (Device, error) {
-	set, info, name, instanceID, err := locateTarget()
+	set, info, candidate, err := locateTarget()
 	if err != nil {
 		return Device{}, err
 	}
@@ -30,11 +30,11 @@ func Read() (Device, error) {
 	if err != nil {
 		return Device{}, fmt.Errorf("读取触摸屏状态失败: %w", err)
 	}
-	return Device{Name: name, InstanceID: instanceID, Enabled: enabled}, nil
+	return Device{Name: candidate.DisplayName, InstanceID: candidate.InstanceID, Enabled: enabled}, nil
 }
 
 func SetEnabled(enabled bool) error {
-	set, info, _, _, err := locateTarget()
+	set, info, _, err := locateTarget()
 	if err != nil {
 		return err
 	}
@@ -63,7 +63,7 @@ func SetEnabled(enabled bool) error {
 	return nil
 }
 
-func locateTarget() (windows.DevInfo, *windows.DevInfoData, string, string, error) {
+func locateTarget() (windows.DevInfo, *windows.DevInfoData, deviceCandidate, error) {
 	set, err := windows.SetupDiGetClassDevsEx(
 		nil,
 		"",
@@ -73,12 +73,11 @@ func locateTarget() (windows.DevInfo, *windows.DevInfoData, string, string, erro
 		"",
 	)
 	if err != nil {
-		return 0, nil, "", "", fmt.Errorf("枚举设备失败: %w", err)
+		return 0, nil, deviceCandidate{}, fmt.Errorf("枚举设备失败: %w", err)
 	}
 
-	var match *windows.DevInfoData
-	var name string
-	var instanceID string
+	candidates := make([]deviceCandidate, 0, 4)
+	infos := make(map[string]*windows.DevInfoData)
 	for index := 0; ; index++ {
 		info, err := set.EnumDeviceInfo(index)
 		if errors.Is(err, windows.ERROR_NO_MORE_ITEMS) {
@@ -86,7 +85,7 @@ func locateTarget() (windows.DevInfo, *windows.DevInfoData, string, string, erro
 		}
 		if err != nil {
 			set.Close()
-			return 0, nil, "", "", fmt.Errorf("读取设备列表失败: %w", err)
+			return 0, nil, deviceCandidate{}, fmt.Errorf("读取设备列表失败: %w", err)
 		}
 
 		className, err := deviceProperty(set, info, windows.SPDRP_CLASS)
@@ -95,41 +94,58 @@ func locateTarget() (windows.DevInfo, *windows.DevInfoData, string, string, erro
 				continue
 			}
 			set.Close()
-			return 0, nil, "", "", fmt.Errorf("读取设备类别失败: %w", err)
+			return 0, nil, deviceCandidate{}, fmt.Errorf("读取设备类别失败: %w", err)
 		}
-		if !matchesTarget(className, TargetName) {
+		if !isHIDClass(className) {
 			continue
 		}
 
-		deviceName, err := deviceProperty(set, info, windows.SPDRP_FRIENDLYNAME)
-		if err != nil && errors.Is(err, windows.ERROR_INVALID_DATA) {
-			deviceName, err = deviceProperty(set, info, windows.SPDRP_DEVICEDESC)
-		}
+		instanceID, err := set.DeviceInstanceID(info)
 		if err != nil {
 			set.Close()
-			return 0, nil, "", "", fmt.Errorf("读取设备名称失败: %w", err)
-		}
-		if !matchesTarget(className, deviceName) {
-			continue
-		}
-		if match != nil {
-			set.Close()
-			return 0, nil, "", "", ErrAmbiguousDevice
+			return 0, nil, deviceCandidate{}, fmt.Errorf("读取设备实例路径失败: %w", err)
 		}
 
-		instanceID, err = set.DeviceInstanceID(info)
+		hardwareIDs, err := devicePropertyStrings(set, info, windows.SPDRP_HARDWAREID)
 		if err != nil {
-			set.Close()
-			return 0, nil, "", "", fmt.Errorf("读取设备实例路径失败: %w", err)
+			if !errors.Is(err, windows.ERROR_INVALID_DATA) && !errors.Is(err, windows.ERROR_NOT_FOUND) {
+				set.Close()
+				return 0, nil, deviceCandidate{}, fmt.Errorf("读取设备硬件 ID 失败: %w", err)
+			}
+			hardwareIDs = nil
 		}
-		match = info
-		name = deviceName
+
+		candidate := deviceCandidate{
+			ClassName:   className,
+			HardwareIDs: hardwareIDs,
+			DisplayName: deviceDisplayName(set, info),
+			InstanceID:  instanceID,
+		}
+		candidates = append(candidates, candidate)
+		infos[instanceID] = info
 	}
-	if match == nil {
+
+	target, err := selectTarget(candidates, InstanceIDOverride())
+	if err != nil {
 		set.Close()
-		return 0, nil, "", "", ErrDeviceNotFound
+		return 0, nil, deviceCandidate{}, err
 	}
-	return set, match, name, instanceID, nil
+	info, ok := infos[target.InstanceID]
+	if !ok {
+		set.Close()
+		return 0, nil, deviceCandidate{}, fmt.Errorf("%w：无法定位设备实例 %s", ErrDeviceNotFound, target.InstanceID)
+	}
+	return set, info, target, nil
+}
+
+func deviceDisplayName(set windows.DevInfo, info *windows.DevInfoData) string {
+	if name, err := deviceProperty(set, info, windows.SPDRP_FRIENDLYNAME); err == nil {
+		return name
+	}
+	if name, err := deviceProperty(set, info, windows.SPDRP_DEVICEDESC); err == nil {
+		return name
+	}
+	return ""
 }
 
 func deviceProperty(set windows.DevInfo, info *windows.DevInfoData, property windows.SPDRP) (string, error) {
@@ -142,6 +158,21 @@ func deviceProperty(set windows.DevInfo, info *windows.DevInfoData, property win
 		return "", fmt.Errorf("设备属性 %d 不是字符串", property)
 	}
 	return name, nil
+}
+
+func devicePropertyStrings(set windows.DevInfo, info *windows.DevInfoData, property windows.SPDRP) ([]string, error) {
+	value, err := set.DeviceRegistryProperty(info, property)
+	if err != nil {
+		return nil, err
+	}
+	switch values := value.(type) {
+	case []string:
+		return values, nil
+	case string:
+		return []string{values}, nil
+	default:
+		return nil, fmt.Errorf("设备属性 %d 不是字符串列表", property)
+	}
 }
 
 func isEnabled(devInst windows.DEVINST) (bool, error) {

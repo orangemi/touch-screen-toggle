@@ -106,6 +106,9 @@ func (a *app) setEnabled(enabled bool) {
 			case setErr != nil && errors.Is(setErr, device.ErrDeviceNotFound):
 				next.status = "找不到设备"
 				next.detail = ""
+				if setErr != device.ErrDeviceNotFound {
+					next.detail = setErr.Error()
+				}
 				next.missing = true
 			case setErr != nil && readErr != nil:
 				next.detail = fmt.Sprintf("操作失败：%v；刷新状态失败：%v", setErr, readErr)
@@ -125,6 +128,9 @@ func stateAfterRead(current viewState, found device.Device, err error) viewState
 	if err != nil {
 		if errors.Is(err, device.ErrDeviceNotFound) {
 			current.status = "找不到设备"
+			if err != device.ErrDeviceNotFound {
+				current.detail = err.Error()
+			}
 			current.missing = true
 			return current
 		}
